@@ -7,7 +7,7 @@
 - Web UI: port 8000
 - Receiving port: 9997
 - Indexes: wineventlog, sysmon
-- Status: receiver ready; no forwarder data verified yet
+- Status: receiving from DC01 and CLIENT01 (see forwarder-setup.md)
 
 ## Troubleshooting
 - VMs lost the NAT gateway and DNS: restarting VMware NAT Service on the host fixed it.

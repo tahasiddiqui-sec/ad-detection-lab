@@ -1,4 +1,4 @@
-# Scenario 2: Kerberoasting (T1558.003)
+﻿# Scenario 2: Kerberoasting (T1558.003)
 
 ## Objective
 Detect Kerberoasting — requesting a Kerberos service ticket (TGS) for an account with a Service Principal Name (SPN), then attempting to crack the ticket offline to recover the service account's password.
@@ -84,7 +84,6 @@ See `screenshots/07-scenario2-alert-fired.png`.
 - Any legitimate account with RC4 explicitly enabled (e.g. legacy applications requiring NTLM/RC4 compatibility) will match this detection if its service ticket is requested — this is expected and typically rare in a modern environment, which is why RC4-encrypted 4769 events are a strong signal.
 - This detection does not catch Kerberoasting against accounts configured for AES requested with AES — attackers requesting AES tickets instead of RC4 (less crackable, but possible) would not be flagged by this rule. A broader detection would also look for abnormal volumes of 4769 requests from a single source for many different SPNs in a short window, regardless of encryption type.
 - krbtgt's RC4 support was enabled domain-wide to make this attack demonstrable; in production this would not be a routine change and should be reviewed against organizational Kerberos hardening policy.
-- No normal-activity / true-negative test run yet to confirm the rule doesn't fire on routine SQL Server service ticket requests.
 
 ## True-negative test (2026-12-12)
 

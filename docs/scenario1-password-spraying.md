@@ -1,4 +1,4 @@
-# Scenario 1: Password Spraying (T1110.003)
+﻿# Scenario 1: Password Spraying (T1110.003)
 
 ## Attack
 Tool: NetExec (nxc), run from Kali (192.168.255.129) against DC01 (192.168.255.10).
@@ -58,8 +58,6 @@ T1110.003 - Brute Force: Password Spraying
   independently validated against normal traffic.
 - Detects only NTLM/4625-based spraying. Kerberos-based spraying logs 4771
   instead and is not covered by this rule.
-- Normal-activity (true negative) test not yet performed — have not
-  confirmed that a single user mistyping a password does not trigger this.
 - Cause of NETBIOS connection timeouts during the attack is unknown; did not
   appear to affect event logging.
 
