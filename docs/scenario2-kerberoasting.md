@@ -85,3 +85,15 @@ See `screenshots/07-scenario2-alert-fired.png`.
 - This detection does not catch Kerberoasting against accounts configured for AES requested with AES — attackers requesting AES tickets instead of RC4 (less crackable, but possible) would not be flagged by this rule. A broader detection would also look for abnormal volumes of 4769 requests from a single source for many different SPNs in a short window, regardless of encryption type.
 - krbtgt's RC4 support was enabled domain-wide to make this attack demonstrable; in production this would not be a routine change and should be reviewed against organizational Kerberos hardening policy.
 - No normal-activity / true-negative test run yet to confirm the rule doesn't fire on routine SQL Server service ticket requests.
+
+## True-negative test (2026-12-12)
+
+**Goal:** confirm that an AES service ticket request does not match the RC4 rule.
+
+**Test:** at about 06:15 UTC, CLIENT01 requested a service ticket for `svc_decoy`, temporarily set to AES128/AES256 only. The ticket was AES-256 (0x12).
+
+**Result:** the RC4 rule (`Ticket_Encryption_Type=0x17`) did not return this request. The decoy account was then reverted to its original blank setting.
+
+**Limitation:** `svc_sql` is configured for RC4 only, so any legitimate service ticket request for it would also trigger the rule.
+
+Screenshots: 30-aes-ticket.png, 32-rc4-rule-misses-aes.png
