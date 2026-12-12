@@ -5,15 +5,19 @@ All alerts run every 5 minutes over the last 15 minutes, trigger when results ar
 ## AD - Password Spray (T1110.003) - High
 
 ```
-index=wineventlog host=DC01 EventCode=4625
+index=wineventlog host=DC01 (EventCode=4625 OR (EventCode=4771 Failure_Code=0x18))
 | rex "(?s)Account For Which Logon Failed:.*?Account Name:\s+(?<user>\S+)"
 | rex "Source Network Address:\s+(?<src_ip>\S+)"
-| bin _time span=10m
-| stats dc(user) as distinct_users count as failures values(user) as users by _time, src_ip
+| eval user=lower(if(EventCode=4771, Account_Name, user))
+| eval src_ip=replace(if(EventCode=4771, Client_Address, src_ip), "^::ffff:", "")
+| sort 0 _time
+| streamstats time_window=10m dc(user) as distinct_users count as failures values(user) as users by src_ip
 | where distinct_users >= 5
+| stats min(_time) as first_detected max(distinct_users) as distinct_users max(failures) as failures values(users) as users by src_ip
+| convert ctime(first_detected)
 ```
 
-Known gaps: fixed 10-minute bins, and only event 4625 is checked (Kerberos spraying logs 4771).
+Sliding 10-minute window over NTLM (4625) and Kerberos (4771, code 0x18) failures. Known gap: slow sprays below the threshold.
 
 ## AD - Kerberoasting (T1558.003) - High
 

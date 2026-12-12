@@ -25,7 +25,7 @@ Pre-checks before running:
 - Sub status: 0xC000006A
 - Source Network Address: 192.168.255.129
 
-## Detection SPL
+## Detection SPL (first version)
 
     index=wineventlog host=DC01 EventCode=4625
     | rex "(?s)Account For Which Logon Failed:.*?Account Name:\s+(?<user>\S+)"
@@ -61,7 +61,7 @@ T1110.003 - Brute Force: Password Spraying
 - Cause of NETBIOS connection timeouts during the attack is unknown; did not
   appear to affect event logging.
 
-## True-negative test (2026-12-12)
+## True-negative test, first version (2026-12-12)
 
 **Goal:** confirm that failed logons below the threshold do not match the rule.
 
@@ -75,3 +75,27 @@ T1110.003 - Brute Force: Password Spraying
 
 Screenshots: 33-s1-tn-failures.png, 34-s1-tn-no-alert.png
 
+## Upgrade: Kerberos and sliding window (2026-12-12)
+
+The two limitations above (fixed bins, 4625 only) are addressed by the current rule. Times are IST.
+
+    index=wineventlog host=DC01 (EventCode=4625 OR (EventCode=4771 Failure_Code=0x18))
+    | rex "(?s)Account For Which Logon Failed:.*?Account Name:\s+(?<user>\S+)"
+    | rex "Source Network Address:\s+(?<src_ip>\S+)"
+    | eval user=lower(if(EventCode=4771, Account_Name, user))
+    | eval src_ip=replace(if(EventCode=4771, Client_Address, src_ip), "^::ffff:", "")
+    | sort 0 _time
+    | streamstats time_window=10m dc(user) as distinct_users count as failures values(user) as users by src_ip
+    | where distinct_users >= 5
+    | stats min(_time) as first_detected max(distinct_users) as distinct_users max(failures) as failures values(users) as users by src_ip
+    | convert ctime(first_detected)
+
+**Kerberos spray (about 22:17):** `impacket-getTGT` from Kali with a wrong password for `user01` to `user06` logged six 4771 events. The new search returned 192.168.255.129 with 6 users and 6 failures.
+
+**Below threshold (about 22:23):** the same for `user01` to `user04`. With the `where` line removed to show the count, the result was 4 users and 4 failures, so the rule does not match.
+
+**Scheduled alert (22:40):** after saving the new query, the SMB spray (`nxc`, 6 users) was run twice, the second time with `--smb-timeout 15`. The alert fired and returned 6 users and 12 failures. In the first run Kali reported timeouts for 5 of 6 attempts; the total of 12 indicates DC01 still logged them.
+
+The alert was not separately checked against a Kerberos-only spray.
+
+Screenshots: 37-spray-kerberos-detected.png, 38-spray-4-users-below-threshold.png, 39-spray-smb-alert-fired.png, 40-spray-smb-alert-results.png

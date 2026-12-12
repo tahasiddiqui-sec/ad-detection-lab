@@ -33,7 +33,7 @@ All VMs run in VMware Workstation on a NAT network (192.168.255.0/24) on a 16 GB
 
 | Detection | MITRE ATT&CK | Data source | Severity |
 |---|---|---|---|
-| Password spray | T1110.003 | 4625 | High |
+| Password spray | T1110.003 | 4625, 4771 | High |
 | Kerberoasting (RC4) | T1558.003 | 4769 | High |
 | Honeypot SPN access | T1558.003 | 4769 | Critical |
 | Privileged group change | T1098.007 | 4728, 4732, 4756 | Critical |
@@ -49,23 +49,37 @@ All alerts run every 5 minutes over the last 15 minutes, trigger on more than 0 
 nxc smb 192.168.255.10 -d lab.local -u users.txt -p '<password>' --continue-on-success
 ```
 
-**Logic:** flag one source IP with failed logons for 5 or more distinct users in a 10-minute bin.
+**Logic:** flag one source IP with failed NTLM (4625) or Kerberos (4771, code 0x18) logons for 5 or more distinct users in a sliding 10-minute window.
 
 <details>
 <summary>SPL query</summary>
 
 ```spl
-index=wineventlog host=DC01 EventCode=4625
+index=wineventlog host=DC01 (EventCode=4625 OR (EventCode=4771 Failure_Code=0x18))
 | rex "(?s)Account For Which Logon Failed:.*?Account Name:\s+(?<user>\S+)"
 | rex "Source Network Address:\s+(?<src_ip>\S+)"
-| bin _time span=10m
-| stats dc(user) as distinct_users count as failures values(user) as users by _time, src_ip
+| eval user=lower(if(EventCode=4771, Account_Name, user))
+| eval src_ip=replace(if(EventCode=4771, Client_Address, src_ip), "^::ffff:", "")
+| sort 0 _time
+| streamstats time_window=10m dc(user) as distinct_users count as failures values(user) as users by src_ip
 | where distinct_users >= 5
+| stats min(_time) as first_detected max(distinct_users) as distinct_users max(failures) as failures values(users) as users by src_ip
+| convert ctime(first_detected)
 ```
 
 </details>
 
 **Results:** 3 accounts accepted the sprayed password and 7 failed. The rule returned one row for 192.168.255.129 with 7 distinct users. As a true-negative test, one failed logon each for 2 users produced 2 events and no results.
+
+**Upgrade:** the first version checked only 4625 in fixed 10-minute bins. The query above adds Kerberos failures and a sliding window.
+
+| Test (2026-12-12) | Result |
+|---|---|
+| Kerberos spray, 6 users | Detected by the search |
+| Kerberos failures, 4 users | Counted 4, below the threshold |
+| SMB spray, 6 users | Scheduled alert fired |
+
+![Kerberos spray detected](screenshots/37-spray-kerberos-detected.png)
 
 ![Password spray alert](screenshots/06-scenario1-alert-fired.png)
 
@@ -224,7 +238,7 @@ Portable versions of the detections are in [sigma/](sigma/). They convert to Spl
 
 ## Limitations
 
-- **Password spray:** fixed 10-minute bins can split a spray across two windows. Only NTLM failures (4625) are covered, not Kerberos failures (4771).
+- **Password spray:** slow sprays that stay under 5 users per 10 minutes are missed. The scheduled alert was seen firing for SMB, not for a Kerberos-only spray.
 - **Kerberoasting:** AES requests against real accounts are not detected. Legitimate requests for `svc_sql` also match, because it is RC4 only.
 - **Honeypot:** an attacker who only targets real accounts never touches it.
 - **Privileged groups:** nested membership is not caught, the group list is fixed and only additions are monitored.
@@ -234,7 +248,6 @@ Portable versions of the detections are in [sigma/](sigma/). They convert to Spl
 
 ## Future work
 
-- Sliding window and event 4771 for password spray detection
 - Volume-based Kerberoasting detection that does not depend on encryption type
 - Nested group membership detection
 - Test the Sigma rules against XML-format events
