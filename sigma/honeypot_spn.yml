@@ -1,0 +1,20 @@
+title: Honeypot SPN Service Ticket Request
+id: 147170e0-56d1-4216-8b30-29e7a6727bd6
+status: experimental
+description: Service ticket request for a decoy account that no application uses.
+author: Taha Siddiqui
+date: 2026-12-12
+tags:
+    - attack.credential-access
+    - attack.t1558.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4769
+        ServiceName: svc_decoy
+    condition: selection
+falsepositives:
+    - Authorised scans that request tickets for every SPN
+level: critical

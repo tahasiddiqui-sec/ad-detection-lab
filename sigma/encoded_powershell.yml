@@ -1,0 +1,27 @@
+title: PowerShell Encoded Command
+id: e50ea96a-2787-40b8-961c-1d8843922f64
+status: experimental
+description: PowerShell started with an encoded command flag.
+author: Taha Siddiqui
+date: 2026-12-12
+tags:
+    - attack.execution
+    - attack.t1059.001
+    - attack.t1027
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '\powershell.exe'
+        CommandLine|contains:
+            - '-EncodedCommand'
+            - ' -enc '
+            - ' -e '
+    filter_admin_script:
+        Computer|startswith: CLIENT01
+        CommandLine|endswith: 'RwBlAHQALQBQAFMARAByAGkAdgBlACAALQBQAFMAUAByAG8AdgBpAGQAZQByACAARgBpAGwAZQBTAHkAcwB0AGUAbQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQAsACAAVQBzAGUAZAAsACAARgByAGUAZQA='
+    condition: selection and not filter_admin_script
+falsepositives:
+    - Legitimate admin scripts that use encoded commands
+level: high

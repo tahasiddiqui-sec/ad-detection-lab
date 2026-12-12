@@ -1,123 +1,247 @@
-# Wazuh SIEM Home Lab
+# Active Directory Attack Detection Lab
 
-A home SOC lab on Wazuh 4.14: log collection from Linux and Windows, simulated SSH and Windows logon attacks from Kali, custom correlation rules, and automatic response. Every result below comes from real alerts, with rule IDs, levels and timestamps (IST).
-
-All attacks were run against my own VMs on an isolated VMware NAT network. The `secitest` account is disposable and its password is a lab-only credential.
+A home lab that simulates common Active Directory attacks and detects them with Splunk. Each detection has a scheduled alert, test evidence and documented limitations.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    K["Kali VM<br/>Hydra, sshpass, smbclient"]
-    subgraph SRC["Monitored systems"]
-        L["wazuh-server (Ubuntu)<br/>sshd via journald<br/>FIM: crontabs"]
-        W["win11-host<br/>Event Log 4625, Sysmon<br/>FIM: C:\fim-test"]
+    subgraph Attacks
+        Kali["Kali<br/>.129"]
     end
-    subgraph MGR["Wazuh manager"]
-        R["Decoders and rules<br/>5712, 5763, 60204<br/>custom 100010, 100020"]
+    subgraph Domain["lab.local"]
+        DC01["DC01<br/>Windows Server 2025<br/>.10<br/>(group changes)"]
+        CLIENT01["CLIENT01<br/>Windows 11 + Sysmon<br/>.20<br/>(encoded PowerShell)"]
     end
-    D["Dashboard alerts<br/>Threat Hunting"]
-    AR["Active Response<br/>firewall-drop, 180 s"]
-
-    K -- "SSH brute force" --> L
-    K -- "SMB logon failures" --> W
-    L -- "logs and FIM events" --> R
-    W -- "agent 001" --> R
-    R --> D
-    R -- "level 10 trigger" --> AR
-    AR -- "iptables DROP on attacker IP" --> L
+    Kali -->|"password spray, Kerberoasting"| DC01
+    CLIENT01 -->|domain member| DC01
+    DC01 -->|"Security log (9997)"| Splunk["Splunk Enterprise<br/>.30"]
+    CLIENT01 -->|"Security + Sysmon (9997)"| Splunk
+    Splunk --> Alerts["5 scheduled alerts"]
 ```
 
-Lab network: VMware NAT 192.168.255.0/24. Server 192.168.255.128 (Ubuntu 24.04, 6 GB RAM, Wazuh all-in-one), Kali 192.168.255.129, Windows 11 host 192.168.255.1 (agent 4.14.9, whitelisted from blocking).
+All VMs run in VMware Workstation on a NAT network (192.168.255.0/24) on a 16 GB Windows 11 laptop. The physical host is not joined to the lab domain.
 
-## Verified results
-
-| Area | Test | Result |
-|---|---|---|
-| Alert triage | SecEdit.exe alerts (92066, 92021, 92031) | False positive: the agent's own SCA check, decided by parent process, working directory, account and timing |
-| File integrity | Create, modify, delete in `C:\fim-test` | 554, 550, 553 raised in real time, timestamped within 0.14 s of each action |
-| SSH detection | Failed logins as a nonexistent user | 5710 (L5) with correct source IP, plus 2502 (L10) |
-| Brute force | Hydra, 6 attempts (5 wrong, 1 correct) | 11 events, source IP correct: 5760 x5, 5503 x5, 5715 x1 |
-| Brute-force correlation | Hydra, 9 attempts | 5763 (L10) at the 8th failure |
-| Active Response, rule 5712 | Nonexistent-user brute force | Block 2.0 s after the alert, unblock 180.06 s later; ping 100% loss and SSH timeout while blocked |
-| Active Response, rule 5763 | Hydra against a real user | Block 1.60 s after the alert, unblock 180.04 s later; ping 100% loss while blocked |
-| Whitelist | Failed SSH logins from the Windows host | 5712 fired, no 651 block, no iptables DROP |
-| Windows logons | 12 failed logons (4625), local and from Kali over SMB | 60122 x11 and correlation 60204 (L10) at the 8th failure, both times |
-| Process telemetry | `cmd.exe` launched from PowerShell | 92004 with command line, parent, SHA256 and integrity level, no config change needed |
-| Persistence | Crontab creation | No alert with the path unmonitored; 554 and 553 once `/var/spool/cron/crontabs` was added to FIM |
-| Custom rule 100010 | Success after 3 failures from one IP | Passed `wazuh-logtest`; fired live twice (L12) |
-| Custom rule 100020 | New file in the crontab path | Fires (L8) on a new crontab file, T1053.003 |
-| Alerts vs attempts | Single-thread Hydra, 4 attempts | 5 sshd lines and 5 alerts (5503 x1, 5760 x3, 100010 x1): alert counts are not attempt counts |
-
-## Highlights
-
-- **Full detect, correlate, respond chain.** Failed logins (5760) become a level 10 alert (5712 or 5763), which triggers `firewall-drop` (651 Host Blocked) and unblocks on its own (652).
-- **Debugging Active Response.** The first attempt did not fire because it was scoped to 5763. A nonexistent-user attack reaches 5712 instead, so I added it.
-- **Monitoring scope is a detection decision.** Crontab creation produced no alert until the path was added to FIM; before and after both tested.
-- **Windows logging.** Three same-user failures produced one 4625 event and one alert (60122), reproduced in a second run; 12 unique usernames produced 12 events and the correlation alert. I did not investigate why same-user failures collapse.
-- **MITRE mapping.** Technique IDs are from the Wazuh ruleset (mostly T1110); where Wazuh's tag fits poorly (60122 tagged T1531), I used T1110 from 60204. Full table: [mitre-mapping.md](mitre-mapping.md).
-
-## Alert triage example (Step 4)
-
-After restarting the agent, Wazuh raised "SecEdit.exe binary in a suspicious location" (92066), "Powershell was used to delete files" (92021) and "Discovery activity executed" (92031). The command (export a security policy, check ResetLockoutCount, delete the file) is also a real attacker technique, password policy discovery (T1201). I checked the context instead of the rule name: the working directory was `ossec-agent\`, the parent was 32-bit PowerShell, the account was SYSTEM, and the timing matched the agent restart. Verdict: false positive, the agent's own SCA check.
-
-## Custom rule: success after repeated failures (100010)
-
-Built-in rule 5763 only flags the failures. This rule raises a level 12 alert when a login succeeds after 3 failures from the same source IP within 120 s, which is the case that matters most to an analyst.
-
-```xml
-<rule id="100010" level="12" frequency="3" timeframe="120">
-  <if_sid>5715</if_sid>
-  <if_matched_sid>5760</if_matched_sid>
-  <same_source_ip />
-  <description>sshd: successful login after repeated failed logins from the same source IP (possible brute-force success).</description>
-  <mitre><id>T1110</id></mitre>
-  <group>authentication_success,authentication_failures,</group>
-</rule>
-```
-
-Tested in `wazuh-logtest` first, then live with a single-thread Hydra run (3 wrong passwords, 1 correct).
-
-## Custom rule: new user crontab file (100020)
-
-The default Wazuh FIM scope did not cover crontabs, so I added the path to FIM and wrote a rule on top of the generic "file added" alert (554). It raises a level 8 alert when a user crontab file appears, ignoring the temporary files that `crontab -` creates (T1053.003).
-
-```xml
-<rule id="100020" level="8">
-  <if_sid>554</if_sid>
-  <field name="file" type="pcre2">^/var/spool/cron/crontabs/(?!tmp\.)[^/]+$</field>
-  <description>FIM: user crontab file created (possible cron persistence).</description>
-  <mitre><id>T1053.003</id></mitre>
-</rule>
-```
-
-Verified live: a new crontab file raised 100020 once (level 8, T1053.003) at 11:48:26 IST. The `tmp.` exclusion is written from the filename pattern and was not separately exercised.
-
-## Reproduce the tests
-
-Commands for the Hydra, sshpass and smbclient tests are in [detections/test-commands.md](detections/test-commands.md). Config snippets are in [detections/ossec-snippets.md](detections/ossec-snippets.md).
-
-## Scope notes
-
-Small single-network lab: it demonstrates detection behaviour, not production coverage. Rule 100010 did not fire in two earlier live runs (Nov 4, Nov 7) and fired in two runs on Dec 1; I did not find the cause of the earlier failures. Details are in [notes.md](notes.md).
-
-## Evidence
-
-![Brute-force alerts from Kali](screenshots/12-wazuh-bruteforce-alerts.png)
-![Active Response: 5712, 651 Host Blocked, 652 Host Unblocked](screenshots/16-ar-dashboard-events.png)
-![Rule 60204 at the 8th failed Windows logon](screenshots/19-rule60204-details.png)
-![Sysmon process creation, rule 92004](screenshots/21-sysmon-process-execution-details.png)
-
-## Skills demonstrated
-
-Log collection (journald, Windows Event Log, Sysmon) · file integrity monitoring · attack simulation (Hydra, smbclient) · alert triage · custom correlation rules with `wazuh-logtest` and live testing · Active Response · MITRE ATT&CK mapping · evidence-based documentation
-
-## Repository
-
-| Path | Contents |
+| Component | Details |
 |---|---|
-| `results-table.md` | Every test with rule IDs, levels, timestamps and evidence |
-| `mitre-mapping.md` | ATT&CK mapping |
-| `notes.md`, `notes-retests.md` | Step-by-step notes and Dec retests |
-| `detections/` | Custom rules, config snippets, test commands |
-| `screenshots/` | Dashboard and terminal evidence |
+| Domain | `lab.local` (NetBIOS `LAB`), test users `user01` to `user10` |
+| Service accounts | `svc_sql` (RC4 target), `svc_decoy` (honeypot) |
+| Splunk | Enterprise 10.6.2.5, indexes `wineventlog` and `sysmon` |
+| Forwarders | Splunk Universal Forwarder on DC01 and CLIENT01 |
+
+## Detections
+
+| Detection | MITRE ATT&CK | Data source | Severity |
+|---|---|---|---|
+| Password spray | T1110.003 | 4625 | High |
+| Kerberoasting (RC4) | T1558.003 | 4769 | High |
+| Honeypot SPN access | T1558.003 | 4769 | Critical |
+| Privileged group change | T1098.007 | 4728, 4732, 4756 | Critical |
+| Encoded PowerShell | T1059.001, T1027 | Sysmon 1 | High |
+
+All alerts run every 5 minutes over the last 15 minutes, trigger on more than 0 results and are throttled for 15 minutes. All queries are also in [detection-rules.md](docs/detection-rules.md).
+
+## 1. Password spraying
+
+**Attack** (from Kali):
+
+```bash
+nxc smb 192.168.255.10 -d lab.local -u users.txt -p '<password>' --continue-on-success
+```
+
+**Logic:** flag one source IP with failed logons for 5 or more distinct users in a 10-minute bin.
+
+<details>
+<summary>SPL query</summary>
+
+```spl
+index=wineventlog host=DC01 EventCode=4625
+| rex "(?s)Account For Which Logon Failed:.*?Account Name:\s+(?<user>\S+)"
+| rex "Source Network Address:\s+(?<src_ip>\S+)"
+| bin _time span=10m
+| stats dc(user) as distinct_users count as failures values(user) as users by _time, src_ip
+| where distinct_users >= 5
+```
+
+</details>
+
+**Results:** 3 accounts accepted the sprayed password and 7 failed. The rule returned one row for 192.168.255.129 with 7 distinct users. As a true-negative test, one failed logon each for 2 users produced 2 events and no results.
+
+![Password spray alert](screenshots/06-scenario1-alert-fired.png)
+
+[Full write-up](docs/scenario1-password-spraying.md)
+
+## 2. Kerberoasting
+
+**Attack** (from Kali):
+
+```bash
+impacket-GetUserSPNs -dc-ip 192.168.255.10 lab.local/user01:<password> -request
+```
+
+**Logic:** RC4 (0x17) service ticket requests, excluding `krbtgt` and computer accounts.
+
+<details>
+<summary>SPL query</summary>
+
+```spl
+index=wineventlog EventCode=4769 Ticket_Encryption_Type=0x17
+| where Service_Name!="krbtgt" AND NOT match(Service_Name, "\$$")
+| table _time, Account_Name, Service_Name, Ticket_Encryption_Type, Client_Address
+```
+
+</details>
+
+**Results:** the alert fired on `user01` requesting a ticket for `svc_sql`. An AES-256 ticket request did not match.
+
+**Lab change:** the first attempt failed with `KDC_ERR_ETYPE_NOSUPP`. RC4 had to be enabled on `krbtgt`, a domain-wide weakening made only to demonstrate the attack.
+
+[Full write-up](docs/scenario2-kerberoasting.md)
+
+### Upgrade: honeypot SPN
+
+The RC4 rule misses AES tickets. `svc_decoy` is an account with an SPN that no application uses, so a ticket request for it is suspicious whatever the encryption type.
+
+<details>
+<summary>SPL query</summary>
+
+```spl
+index=wineventlog EventCode=4769 Service_Name="svc_decoy"
+| table _time, host, Account_Name, Service_Name, Client_Address, Ticket_Encryption_Type
+```
+
+</details>
+
+| Test | Result |
+|---|---|
+| 24-hour baseline | No requests for `svc_decoy` |
+| `GetUserSPNs` from Kali | Detected (RC4), alert fired |
+| Request with the decoy set to AES only | AES-256 ticket found by the search (alert firing not checked) |
+
+[Full write-up](docs/scenario2-upgrade-honeypot-spn.md)
+
+## 3. Privileged group change
+
+**Attack** (on DC01):
+
+```powershell
+Add-ADGroupMember -Identity "Domain Admins"     -Members user01   # 4728
+Add-ADGroupMember -Identity "Administrators"    -Members user01   # 4732
+Add-ADGroupMember -Identity "Enterprise Admins" -Members user01   # 4756
+```
+
+**Logic:** match the group by SID, so renaming a group does not evade the rule.
+
+<details>
+<summary>SPL query</summary>
+
+```spl
+index=wineventlog EventCode IN (4728,4732,4756)
+| eval actor=mvindex(Account_Name,0), added_member=mvindex(Account_Name,1), group_sid=mvindex(Security_ID,-1)
+| eval priv_group=case(
+    group_sid="S-1-5-32-544", "Administrators",
+    group_sid="S-1-5-32-548", "Account Operators",
+    group_sid="S-1-5-32-549", "Server Operators",
+    group_sid="S-1-5-32-550", "Print Operators",
+    group_sid="S-1-5-32-551", "Backup Operators",
+    match(group_sid, "^S-1-5-21-.+-512$"), "Domain Admins",
+    match(group_sid, "^S-1-5-21-.+-518$"), "Schema Admins",
+    match(group_sid, "^S-1-5-21-.+-519$"), "Enterprise Admins",
+    match(group_sid, "^S-1-5-21-.+-520$"), "Group Policy Creator Owners")
+| where isnotnull(priv_group)
+| eval severity=if(in(priv_group, "Domain Admins", "Enterprise Admins", "Schema Admins"), "Critical", "High")
+| table _time, host, EventCode, actor, added_member, priv_group, group_sid, severity
+```
+
+</details>
+
+**Results:** of 5 group additions, the rule returned the 3 privileged ones and excluded the 2 lab groups.
+
+The first version covered only event 4728 and Domain Admins. It is now disabled.
+
+![Privileged group alert results](screenshots/23-unified-alert-results.png)
+
+[Full write-up](docs/scenario3-upgrade-privileged-group-change.md) | [First version](docs/scenario3-domain-admins.md)
+
+## 4. Encoded PowerShell
+
+**Attack** (on CLIENT01):
+
+```powershell
+powershell.exe -EncodedCommand JABhAD0AJwBoAGUAbABsAG8AJwA7AEUAYwBoACAAJABhAA==
+```
+
+**Logic:** PowerShell started with an encoded-command flag, with a severity label based on payload length.
+
+<details>
+<summary>SPL query</summary>
+
+```spl
+index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*" OR CommandLine="* -enc *" OR CommandLine="* -e *")
+| rex field=CommandLine "(?i)-(?:EncodedCommand|enc|e)\s+(?<EncodedCmd>[A-Za-z0-9+/=]+)"
+| eval EncodedLen=len(EncodedCmd)
+| eval Severity=if(EncodedLen>200, "High", "Medium")
+| where NOT (host="CLIENT01" AND EncodedLen=180 AND EncodedCmd="RwBlAHQALQBQAFMARAByAGkAdgBlACAALQBQAFMAUAByAG8AdgBpAGQAZQByACAARgBpAGwAZQBTAHkAcwB0AGUAbQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQAsACAAVQBzAGUAZAAsACAARgByAGUAZQA=")
+| table _time, host, User, ParentImage, Image, EncodedLen, Severity, CommandLine
+```
+
+</details>
+
+**False-positive tuning:** a legitimate admin script that uses an encoded command also triggered the rule. An exception for that exact command on CLIENT01 was added.
+
+| | Results | What matched |
+|---|---|---|
+| Before exception | 2 | admin script and test attack |
+| After exception | 1 | test attack only |
+
+![After tuning](screenshots/36-s4-after-exception.png)
+
+[Full write-up](docs/scenario4-encoded-powershell.md)
+
+## Problems solved
+
+| Problem | Cause and fix |
+|---|---|
+| Kerberoasting failed with `KDC_ERR_ETYPE_NOSUPP` although `svc_sql` allowed RC4 | `krbtgt` had no encryption types set, which left it AES-only on this build. RC4 was enabled on `krbtgt` for the lab. |
+| Group name was empty in 4756 events | The rule derives the group name from the SID instead. |
+| Group SID position could shift in multi-value fields | The rule takes the last `Security_ID` value. |
+| VMs lost gateway and DNS | Restarted the VMware NAT Service on the host. |
+
+## Suggested triage
+
+These are suggested first steps, not tested playbooks.
+
+| Alert | First checks |
+|---|---|
+| Password spray | Identify the source IP. Look for successful logons (4624) from it and reset any affected passwords. |
+| Kerberoasting / honeypot | Identify the requesting account and client. Rotate the target service account password. |
+| Privileged group change | Confirm the change was approved. If not, remove the member and investigate the actor account. |
+| Encoded PowerShell | Decode the payload. Check the user, parent process and what ran next. |
+
+## Sigma rules
+
+Portable versions of the detections are in [sigma/](sigma/). They convert to Splunk queries with `sigma-cli`, but have not been run against the lab data. They use standard Windows field names, which differ from the fields in this lab's plain-text events.
+
+## Limitations
+
+- **Password spray:** fixed 10-minute bins can split a spray across two windows. Only NTLM failures (4625) are covered, not Kerberos failures (4771).
+- **Kerberoasting:** AES requests against real accounts are not detected. Legitimate requests for `svc_sql` also match, because it is RC4 only.
+- **Honeypot:** an attacker who only targets real accounts never touches it.
+- **Privileged groups:** nested membership is not caught, the group list is fixed and only additions are monitored.
+- **Encoded PowerShell:** flag-based only, and anyone running the excepted command on CLIENT01 is ignored.
+- **Lab setup:** no account lockout policy, DC01 forwarder runs as LocalSystem with the default certificate, RC4 enabled on `svc_sql` and `krbtgt`.
+- **Testing:** thresholds are lab-chosen and were not validated against production traffic.
+
+## Future work
+
+- Sliding window and event 4771 for password spray detection
+- Volume-based Kerberoasting detection that does not depend on encryption type
+- Nested group membership detection
+- Test the Sigma rules against XML-format events
+
+## Setup notes
+
+- [Splunk setup](docs/splunk-setup.md)
+- [Forwarder setup](docs/forwarder-setup.md)
+
+Lab passwords are deliberately weak, used only inside the VMs and replaced with placeholders here.

@@ -1,0 +1,24 @@
+title: Kerberoasting With RC4 Service Ticket
+id: 8ca34fb8-be6c-43d0-b7c7-31cafa3730cb
+status: experimental
+description: RC4 service ticket request for a non-computer, non-krbtgt account.
+author: Taha Siddiqui
+date: 2026-12-12
+tags:
+    - attack.credential-access
+    - attack.t1558.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4769
+        TicketEncryptionType: '0x17'
+    filter_krbtgt:
+        ServiceName: krbtgt
+    filter_computer:
+        ServiceName|endswith: '$'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Legacy applications that require RC4
+level: high
