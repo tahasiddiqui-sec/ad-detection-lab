@@ -63,3 +63,17 @@ T1110.003 - Brute Force: Password Spraying
 - Cause of NETBIOS connection timeouts during the attack is unknown; did not
   appear to affect event logging.
 
+## True-negative test (2026-12-12)
+
+**Goal:** confirm that failed logons below the threshold do not match the rule.
+
+**Test:** at about 06:39:40 UTC, from Kali (192.168.255.129), one failed SMB logon each for `user04` and `user05` using a wrong password. Both returned `NT_STATUS_LOGON_FAILURE`.
+
+**Result:**
+- Both 4625 events reached Splunk.
+- The alert search (Last 15 minutes) processed 2 events and returned no results (threshold: 5 distinct users).
+
+**Scope:** this tests 2 users only, not the boundary case of 4.
+
+Screenshots: 33-s1-tn-failures.png, 34-s1-tn-no-alert.png
+
