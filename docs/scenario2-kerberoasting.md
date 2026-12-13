@@ -83,7 +83,7 @@ See `screenshots/07-scenario2-alert-fired.png`.
 ## False positives / limitations
 - Any legitimate account with RC4 explicitly enabled (e.g. legacy applications requiring NTLM/RC4 compatibility) will match this detection if its service ticket is requested — this is expected and typically rare in a modern environment, which is why RC4-encrypted 4769 events are a strong signal.
 - This detection does not catch Kerberoasting against accounts configured for AES requested with AES — attackers requesting AES tickets instead of RC4 (less crackable, but possible) would not be flagged by this rule. A broader detection would also look for abnormal volumes of 4769 requests from a single source for many different SPNs in a short window, regardless of encryption type.
-- krbtgt's RC4 support was enabled domain-wide to make this attack demonstrable; in production this would not be a routine change and should be reviewed against organizational Kerberos hardening policy.
+- krbtgt's RC4 support was enabled domain-wide to make this attack demonstrable; in production this would not be a routine change and should be reviewed against organizational Kerberos hardening policy. It has since been reverted (see below).
 
 ## True-negative test (2026-12-12)
 
@@ -96,3 +96,15 @@ See `screenshots/07-scenario2-alert-fired.png`.
 **Limitation:** `svc_sql` is configured for RC4 only, so any legitimate service ticket request for it would also trigger the rule.
 
 Screenshots: 30-aes-ticket.png, 32-rc4-rule-misses-aes.png
+
+## Revert of the krbtgt change (2026-12-13)
+
+After testing, the RC4 setting was removed from `krbtgt` on DC01:
+
+```powershell
+Set-ADUser krbtgt -Clear msDS-SupportedEncryptionTypes
+```
+
+`msDS-SupportedEncryptionTypes` was 28 before and empty after. The same `GetUserSPNs` request from Kali then returned `KDC_ERR_ETYPE_NOSUPP` for both `svc_sql` and `svc_decoy`. The attack command above needs the `krbtgt` change to succeed again.
+
+Screenshot: 41-krbtgt-reverted.png

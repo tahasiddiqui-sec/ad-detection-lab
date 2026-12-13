@@ -108,7 +108,7 @@ index=wineventlog EventCode=4769 Ticket_Encryption_Type=0x17
 
 **Results:** the alert fired on `user01` requesting a ticket for `svc_sql`. An AES-256 ticket request did not match.
 
-**Lab change:** the first attempt failed with `KDC_ERR_ETYPE_NOSUPP`. RC4 had to be enabled on `krbtgt`, a domain-wide weakening made only to demonstrate the attack.
+**Lab change:** the first attempt failed with `KDC_ERR_ETYPE_NOSUPP`. RC4 had to be enabled on `krbtgt`, a domain-wide weakening made only to demonstrate the attack. It was reverted on 2026-12-13; the same request from Kali then returned `KDC_ERR_ETYPE_NOSUPP` again ([screenshot](screenshots/41-krbtgt-reverted.png)).
 
 [Full write-up](docs/scenario2-kerberoasting.md)
 
@@ -216,7 +216,7 @@ index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*
 
 | Problem | Cause and fix |
 |---|---|
-| Kerberoasting failed with `KDC_ERR_ETYPE_NOSUPP` although `svc_sql` allowed RC4 | `krbtgt` had no encryption types set, which left it AES-only on this build. RC4 was enabled on `krbtgt` for the lab. |
+| Kerberoasting failed with `KDC_ERR_ETYPE_NOSUPP` although `svc_sql` allowed RC4 | `krbtgt` had no encryption types set, which left it AES-only on this build. RC4 was enabled on `krbtgt` for the lab and reverted after testing. |
 | Group name was empty in 4756 events | The rule derives the group name from the SID instead. |
 | Group SID position could shift in multi-value fields | The rule takes the last `Security_ID` value. |
 | VMs lost gateway and DNS | Restarted the VMware NAT Service on the host. |
@@ -243,7 +243,7 @@ Portable versions of the detections are in [sigma/](sigma/). They convert to Spl
 - **Honeypot:** an attacker who only targets real accounts never touches it.
 - **Privileged groups:** nested membership is not caught, the group list is fixed and only additions are monitored.
 - **Encoded PowerShell:** flag-based only, and anyone running the excepted command on CLIENT01 is ignored.
-- **Lab setup:** no account lockout policy, DC01 forwarder runs as LocalSystem with the default certificate, RC4 enabled on `svc_sql` and `krbtgt`.
+- **Lab setup:** no account lockout policy, DC01 forwarder runs as LocalSystem with the default certificate, RC4 enabled on `svc_sql`, and on `krbtgt` during testing only (reverted 2026-12-13).
 - **Testing:** thresholds are lab-chosen and were not validated against production traffic.
 
 ## Future work
