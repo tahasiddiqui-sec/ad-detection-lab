@@ -9,16 +9,16 @@ A home lab that simulates common Active Directory attacks and detects them with 
 ```mermaid
 flowchart LR
     subgraph Attacks
-        Kali["Kali<br/>.129"]
+        Kali["Kali<br/>.129<br/>(password spray,<br/>Kerberoasting)"]
     end
     subgraph Domain["lab.local"]
         DC01["DC01<br/>Windows Server 2025<br/>.10<br/>(group changes)"]
         CLIENT01["CLIENT01<br/>Windows 11 + Sysmon<br/>.20<br/>(encoded PowerShell)"]
     end
-    Kali -->|"password spray, Kerberoasting"| DC01
+    Kali --> DC01
     CLIENT01 -->|domain member| DC01
-    DC01 -->|"Security log<br/>(Universal Forwarder, TCP 9997)"| Splunk["Splunk Enterprise<br/>.30"]
-    CLIENT01 -->|"Security + Sysmon<br/>(Universal Forwarder, TCP 9997)"| Splunk
+    DC01 -->|"Security log<br/>Universal Forwarder<br/>TCP 9997"| Splunk["Splunk Enterprise<br/>.30"]
+    CLIENT01 -->|"Security + Sysmon<br/>Universal Forwarder<br/>TCP 9997"| Splunk
     Splunk --> Alerts["5 scheduled alerts"]
 ```
 
