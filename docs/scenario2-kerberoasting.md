@@ -1,4 +1,4 @@
-﻿# Scenario 2: Kerberoasting (T1558.003)
+﻿# Scenario 2: RC4-based Kerberoasting (T1558.003)
 
 ## Objective
 Detect Kerberoasting — requesting a Kerberos service ticket (TGS) for an account with a Service Principal Name (SPN), then attempting to crack the ticket offline to recover the service account's password.

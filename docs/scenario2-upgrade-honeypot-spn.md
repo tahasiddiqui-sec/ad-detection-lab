@@ -32,16 +32,18 @@ results > 0, trigger once, throttle 15 minutes, severity Critical.
 For the AES test, `svc_decoy` was temporarily set to AES128,AES256 and then cleared
 back to blank (verified).
 
+## AES alert retest (2026-12-13)
+`svc_decoy` was set to AES only, and `klist get` from CLIENT01 as `lab\user01` at 06:01:12 UTC returned an AES-256 ticket. The search found it (0x12) and the scheduled alert fired at 06:05:01 UTC. The account setting was then cleared back to blank (verified).
+
 ## Limitations
 - An attacker who targets only real accounts never touches the decoy.
 - AES ticket requests against real accounts such as `svc_sql` are still not detected.
 - A careful attacker may spot the decoy (new password date, never logged on).
 - AES was tested with a normal Windows request and a temporary account change,
   not with an attack tool requesting AES.
-- The AES case was confirmed with the search; alert firing was not checked for it.
 - Any tool that requests tickets for every SPN will trigger the alert, including
   authorised scans.
 - The baseline covers only 24 hours of a small lab.
 
 ## Evidence
-Screenshots 24-32.
+Screenshots 24-32 and 42-44.

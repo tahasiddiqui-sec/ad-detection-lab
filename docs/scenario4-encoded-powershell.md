@@ -42,9 +42,9 @@ powershell.exe -EncodedCommand $encoded
 
 Both the attack simulation and the legitimate admin script triggered the base rule, because the command-line syntax alone does not show intent. Payloads are decoded manually during triage (CyberChef or PowerShell).
 
-Tuning was done in two steps:
-1. A coarse severity label based on encoded payload length (over 200 characters = High).
-2. An exact-command exception for the known admin script: host CLIENT01, payload length 180, exact base64 string.
+Tuning uses a narrow, host-specific exception for the known admin script: host CLIENT01, payload length 180, exact base64 string.
+
+An earlier version also labelled severity by payload length (over 200 characters = High). It was removed on 2026-12-13 because it did not reduce results: both test payloads (48 and 180 characters) were scored Medium.
 
 ## Tuned Detection SPL
 
@@ -52,9 +52,8 @@ Tuning was done in two steps:
 index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*" OR CommandLine="* -enc *" OR CommandLine="* -e *")
 | rex field=CommandLine "(?i)-(?:EncodedCommand|enc|e)\s+(?<EncodedCmd>[A-Za-z0-9+/=]+)"
 | eval EncodedLen=len(EncodedCmd)
-| eval Severity=if(EncodedLen>200, "High", "Medium")
 | where NOT (host="CLIENT01" AND EncodedLen=180 AND EncodedCmd="RwBlAHQALQBQAFMARAByAGkAdgBlACAALQBQAFMAUAByAG8AdgBpAGQAZQByACAARgBpAGwAZQBTAHkAcwB0AGUAbQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQAsACAAVQBzAGUAZAAsACAARgByAGUAZQA=")
-| table _time, host, User, ParentImage, Image, EncodedLen, Severity, CommandLine
+| table _time, host, User, ParentImage, Image, EncodedLen, CommandLine
 ```
 
 ### Before / After
@@ -67,8 +66,6 @@ Test events on 2026-12-12: admin script at 07:15:25 UTC, test attack at 07:15:45
 
 Screenshots: `35-s4-before-exception.png`, `36-s4-after-exception.png`.
 
-The length-based severity label alone did not reduce the result count; both test payloads (48 and 180 characters) were scored Medium.
-
 ## Alert
 "AD - Encoded PowerShell Execution (T1059.001 / T1027)"
 - Schedule: cron `*/5 * * * *`, time range Last 15 minutes
@@ -79,10 +76,14 @@ The length-based severity label alone did not reduce the result count; both test
 ## Confirmation
 Before the exception was added, a fresh encoded command (`$a="hello";Write-Output $a`) was run on CLIENT01. The alert fired at 2026-12-11 05:50:00 UTC, and View Results showed both encoded PowerShell events (05:45:37 and 05:45:48 UTC).
 
+### Retest after removing the severity label (2026-12-13)
+An encoded `whoami` was run on CLIENT01 as `lab\user01` (06:27:34 UTC). The scheduled alert fired at 06:30:00 UTC and its results showed that event (16-character payload).
+
+Screenshots: `45-ps-alert-results.png`, `46-ps-alert-fired.png`.
+
 ## Limitations
 - Detects `-EncodedCommand`/`-enc`/`-e` syntax only; does not decode payloads automatically.
 - Does not catch obfuscation that avoids these flags (e.g. string concatenation, `IEX` download cradles without base64 encoding).
-- The 200-character severity threshold is a lab heuristic, not a validated industry threshold.
 - The exception ignores anyone who runs that exact command on CLIENT01.
 
 ## False Positives

@@ -1,6 +1,6 @@
 # Splunk detection rules
 
-All alerts run every 5 minutes over the last 15 minutes, trigger when results are greater than 0, and are throttled for 15 minutes.
+All alerts run every 5 minutes over the last 15 minutes, trigger when results are greater than 0, and are throttled for 15 minutes. The throttle can suppress a repeat of the same alert during that period.
 
 ## AD - Password Spray (T1110.003) - High
 
@@ -60,7 +60,6 @@ index=wineventlog EventCode IN (4728,4732,4756)
 index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*" OR CommandLine="* -enc *" OR CommandLine="* -e *")
 | rex field=CommandLine "(?i)-(?:EncodedCommand|enc|e)\s+(?<EncodedCmd>[A-Za-z0-9+/=]+)"
 | eval EncodedLen=len(EncodedCmd)
-| eval Severity=if(EncodedLen>200, "High", "Medium")
 | where NOT (host="CLIENT01" AND EncodedLen=180 AND EncodedCmd="RwBlAHQALQBQAFMARAByAGkAdgBlACAALQBQAFMAUAByAG8AdgBpAGQAZQByACAARgBpAGwAZQBTAHkAcwB0AGUAbQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQAsACAAVQBzAGUAZAAsACAARgByAGUAZQA=")
-| table _time, host, User, ParentImage, Image, EncodedLen, Severity, CommandLine
+| table _time, host, User, ParentImage, Image, EncodedLen, CommandLine
 ```

@@ -2,6 +2,8 @@
 
 A home lab that simulates common Active Directory attacks and detects them with Splunk. Each detection has a scheduled alert, test evidence and documented limitations.
 
+> **Lab only.** This lab enables RC4 and has no account lockout policy. Do not copy these settings to a real network. NAT alone does not isolate the VMs.
+
 ## Architecture
 
 ```mermaid
@@ -15,8 +17,8 @@ flowchart LR
     end
     Kali -->|"password spray, Kerberoasting"| DC01
     CLIENT01 -->|domain member| DC01
-    DC01 -->|"Security log (9997)"| Splunk["Splunk Enterprise<br/>.30"]
-    CLIENT01 -->|"Security + Sysmon (9997)"| Splunk
+    DC01 -->|"Security log<br/>(Universal Forwarder, TCP 9997)"| Splunk["Splunk Enterprise<br/>.30"]
+    CLIENT01 -->|"Security + Sysmon<br/>(Universal Forwarder, TCP 9997)"| Splunk
     Splunk --> Alerts["5 scheduled alerts"]
 ```
 
@@ -34,12 +36,12 @@ All VMs run in VMware Workstation on a NAT network (192.168.255.0/24) on a 16 GB
 | Detection | MITRE ATT&CK | Data source | Severity |
 |---|---|---|---|
 | Password spray | T1110.003 | 4625, 4771 | High |
-| Kerberoasting (RC4) | T1558.003 | 4769 | High |
+| RC4-based Kerberoasting | T1558.003 | 4769 | High |
 | Honeypot SPN access | T1558.003 | 4769 | Critical |
 | Privileged group change | T1098.007 | 4728, 4732, 4756 | Critical |
 | Encoded PowerShell | T1059.001, T1027 | Sysmon 1 | High |
 
-All alerts run every 5 minutes over the last 15 minutes, trigger on more than 0 results and are throttled for 15 minutes. All queries are also in [detection-rules.md](docs/detection-rules.md).
+All alerts run every 5 minutes over the last 15 minutes, trigger on more than 0 results and are throttled for 15 minutes. The throttle can suppress a repeat of the same alert during that period. All queries are also in [detection-rules.md](docs/detection-rules.md).
 
 ## 1. Password spraying
 
@@ -85,7 +87,7 @@ index=wineventlog host=DC01 (EventCode=4625 OR (EventCode=4771 Failure_Code=0x18
 
 [Full write-up](docs/scenario1-password-spraying.md)
 
-## 2. Kerberoasting
+## 2. RC4-based Kerberoasting
 
 **Attack** (from Kali):
 
@@ -130,7 +132,7 @@ index=wineventlog EventCode=4769 Service_Name="svc_decoy"
 |---|---|
 | 24-hour baseline | No requests for `svc_decoy` |
 | `GetUserSPNs` from Kali | Detected (RC4), alert fired |
-| Request with the decoy set to AES only | AES-256 ticket found by the search (alert firing not checked) |
+| Request with the decoy set to AES only | AES-256 ticket found, alert fired ([screenshot](screenshots/44-aes-alert-fired.png)) |
 
 [Full write-up](docs/scenario2-upgrade-honeypot-spn.md)
 
@@ -185,7 +187,7 @@ The first version covered only event 4728 and Domain Admins. It is now disabled.
 powershell.exe -EncodedCommand JABhAD0AJwBoAGUAbABsAG8AJwA7AEUAYwBoACAAJABhAA==
 ```
 
-**Logic:** PowerShell started with an encoded-command flag, with a severity label based on payload length.
+**Logic:** PowerShell started with an encoded-command flag. The alert severity is High for every match.
 
 <details>
 <summary>SPL query</summary>
@@ -194,14 +196,13 @@ powershell.exe -EncodedCommand JABhAD0AJwBoAGUAbABsAG8AJwA7AEUAYwBoACAAJABhAA==
 index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*" OR CommandLine="* -enc *" OR CommandLine="* -e *")
 | rex field=CommandLine "(?i)-(?:EncodedCommand|enc|e)\s+(?<EncodedCmd>[A-Za-z0-9+/=]+)"
 | eval EncodedLen=len(EncodedCmd)
-| eval Severity=if(EncodedLen>200, "High", "Medium")
 | where NOT (host="CLIENT01" AND EncodedLen=180 AND EncodedCmd="RwBlAHQALQBQAFMARAByAGkAdgBlACAALQBQAFMAUAByAG8AdgBpAGQAZQByACAARgBpAGwAZQBTAHkAcwB0AGUAbQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAATgBhAG0AZQAsACAAVQBzAGUAZAAsACAARgByAGUAZQA=")
-| table _time, host, User, ParentImage, Image, EncodedLen, Severity, CommandLine
+| table _time, host, User, ParentImage, Image, EncodedLen, CommandLine
 ```
 
 </details>
 
-**False-positive tuning:** a legitimate admin script that uses an encoded command also triggered the rule. An exception for that exact command on CLIENT01 was added.
+**False-positive tuning:** a legitimate admin script that uses an encoded command also triggered the rule. A narrow, host-specific exception was added: that exact command, on CLIENT01 only.
 
 | | Results | What matched |
 |---|---|---|
@@ -209,6 +210,8 @@ index=sysmon EventCode=1 Image="*powershell.exe" (CommandLine="*-EncodedCommand*
 | After exception | 1 | test attack only |
 
 ![After tuning](screenshots/36-s4-after-exception.png)
+
+**Retest (2026-12-13):** the payload-length severity label was removed from the query. The scheduled alert then fired at 06:30:00 UTC on an encoded `whoami` ([screenshot](screenshots/46-ps-alert-fired.png)).
 
 [Full write-up](docs/scenario4-encoded-powershell.md)
 
