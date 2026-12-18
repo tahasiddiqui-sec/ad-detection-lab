@@ -1,4 +1,4 @@
-*handoff*
-*kickoff*
-claude/
-private/
+.env
+*.log
+Thumbs.db
+.vscode/
